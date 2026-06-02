@@ -1,0 +1,31 @@
+spring:
+  kafka:
+    bootstrap-servers: localhost:9092
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  endpoint:
+    health:
+      show-details: always
+    prometheus:
+      enabled: true
+  metrics:
+    export:
+      prometheus:
+        enabled: true
+
+stock:
+  api-keys: test-key
+  kafka:
+    enabled: false
+  pending:
+    reprocessor:
+      interval-ms: 300000
+
+logging:
+  level:
+    com.gubee: DEBUG
+    org.springframework: WARN

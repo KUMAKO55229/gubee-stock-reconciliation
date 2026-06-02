@@ -1,0 +1,438 @@
+{
+  "info": {
+    "name": "Gubee Stock Reconciliation",
+    "description": "Cenários do desafio: fluxos, idempotência, fora de ordem, segurança e consultas.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "apikey",
+    "apikey": [
+      { "key": "key", "value": "X-API-Key", "type": "string" },
+      { "key": "value", "value": "{{apiKey}}", "type": "string" },
+      { "key": "in", "value": "header", "type": "string" }
+    ]
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080" },
+    { "key": "apiKey", "value": "dev-key-1" },
+    { "key": "accountId", "value": "apresentacao" },
+    { "key": "sku", "value": "PROD-DEMO" }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const auth = pm.request.auth;",
+          "if (auth && auth.type === 'noauth') {",
+          "  return;",
+          "}",
+          "const apiKey = pm.environment.get('apiKey') || pm.collectionVariables.get('apiKey');",
+          "if (!apiKey || apiKey.indexOf('{{') === 0) {",
+          "  console.warn('Selecione o ambiente Gubee Stock - Dev Local (apiKey=dev-key-1).');",
+          "  return;",
+          "}",
+          "pm.request.headers.upsert({ key: 'X-API-Key', value: apiKey });"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "A - Ambiente",
+      "item": [
+        {
+          "name": "A-1 Health check",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/actuator/health"
+          }
+        },
+        {
+          "name": "A-2 Saldo inicial (sanidade)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/stocks/{{accountId}}/{{sku}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "B - Fluxos",
+      "item": [
+        {
+          "name": "B-0 Reset estoque (100)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"eventId\": \"reset-001\",\n  \"type\": \"STOCK_ADJUSTED\",\n  \"occurredAt\": \"2026-05-30T08:00:00Z\",\n  \"accountId\": \"{{accountId}}\",\n  \"sku\": \"{{sku}}\",\n  \"available\": 100,\n  \"reason\": \"reset_demo\"\n}"
+            },
+            "url": "{{baseUrl}}/events"
+          }
+        },
+        {
+          "name": "B-1 Fluxo feliz",
+          "item": [
+            {
+              "name": "1 STOCK_ADJUSTED",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"eventId\": \"b1-adj\",\n  \"type\": \"STOCK_ADJUSTED\",\n  \"occurredAt\": \"2026-05-30T09:00:00Z\",\n  \"accountId\": \"{{accountId}}\",\n  \"sku\": \"{{sku}}\",\n  \"available\": 100,\n  \"reason\": \"abertura_dia\"\n}"
+                },
+                "url": "{{baseUrl}}/events"
+              }
+            },
+            {
+              "name": "2 ORDER_CREATED",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"eventId\": \"b1-ord\",\n  \"type\": \"ORDER_CREATED\",\n  \"occurredAt\": \"2026-05-30T10:00:00Z\",\n  \"marketplace\": \"MERCADO_LIVRE\",\n  \"accountId\": \"{{accountId}}\",\n  \"externalOrderId\": \"ML-B1\",\n  \"sku\": \"{{sku}}\",\n  \"quantity\": 30\n}"
+                },
+                "url": "{{baseUrl}}/events"
+              }
+            },
+            {
+              "name": "3 GET saldo",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": "{{baseUrl}}/stocks/{{accountId}}/{{sku}}"
+              }
+            },
+            {
+              "name": "4 ORDER_CANCELLED",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"eventId\": \"b1-can\",\n  \"type\": \"ORDER_CANCELLED\",\n  \"occurredAt\": \"2026-05-30T10:30:00Z\",\n  \"marketplace\": \"MERCADO_LIVRE\",\n  \"accountId\": \"{{accountId}}\",\n  \"externalOrderId\": \"ML-B1\",\n  \"sku\": \"{{sku}}\",\n  \"quantity\": 30\n}"
+                },
+                "url": "{{baseUrl}}/events"
+              }
+            },
+            {
+              "name": "5 GET historico",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": "{{baseUrl}}/stocks/{{accountId}}/{{sku}}/history"
+              }
+            }
+          ]
+        },
+        {
+          "name": "B-2 Idempotencia (mesmo eventId)",
+          "item": [
+            {
+              "name": "1 ORDER_CREATED",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"eventId\": \"b2-ord\",\n  \"type\": \"ORDER_CREATED\",\n  \"occurredAt\": \"2026-05-30T11:00:00Z\",\n  \"marketplace\": \"SHOPEE\",\n  \"accountId\": \"{{accountId}}\",\n  \"externalOrderId\": \"SHP-B2\",\n  \"sku\": \"{{sku}}\",\n  \"quantity\": 10\n}"
+                },
+                "url": "{{baseUrl}}/events"
+              }
+            },
+            {
+              "name": "2 ORDER_CREATED (reenvio)",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"eventId\": \"b2-ord\",\n  \"type\": \"ORDER_CREATED\",\n  \"occurredAt\": \"2026-05-30T11:00:00Z\",\n  \"marketplace\": \"SHOPEE\",\n  \"accountId\": \"{{accountId}}\",\n  \"externalOrderId\": \"SHP-B2\",\n  \"sku\": \"{{sku}}\",\n  \"quantity\": 10\n}"
+                },
+                "url": "{{baseUrl}}/events"
+              }
+            }
+          ]
+        },
+        {
+          "name": "B-3 Cancelamento duplicado",
+          "item": [
+            {
+              "name": "1 ORDER_CREATED",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"eventId\": \"b3-ord\",\n  \"type\": \"ORDER_CREATED\",\n  \"occurredAt\": \"2026-05-30T12:00:00Z\",\n  \"marketplace\": \"AMAZON\",\n  \"accountId\": \"{{accountId}}\",\n  \"externalOrderId\": \"AMZ-B3\",\n  \"sku\": \"{{sku}}\",\n  \"quantity\": 15\n}"
+                },
+                "url": "{{baseUrl}}/events"
+              }
+            },
+            {
+              "name": "2 ORDER_CANCELLED A",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"eventId\": \"b3-can-A\",\n  \"type\": \"ORDER_CANCELLED\",\n  \"occurredAt\": \"2026-05-30T12:10:00Z\",\n  \"marketplace\": \"AMAZON\",\n  \"accountId\": \"{{accountId}}\",\n  \"externalOrderId\": \"AMZ-B3\",\n  \"sku\": \"{{sku}}\",\n  \"quantity\": 15\n}"
+                },
+                "url": "{{baseUrl}}/events"
+              }
+            },
+            {
+              "name": "3 ORDER_CANCELLED B",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"eventId\": \"b3-can-B\",\n  \"type\": \"ORDER_CANCELLED\",\n  \"occurredAt\": \"2026-05-30T12:11:00Z\",\n  \"marketplace\": \"AMAZON\",\n  \"accountId\": \"{{accountId}}\",\n  \"externalOrderId\": \"AMZ-B3\",\n  \"sku\": \"{{sku}}\",\n  \"quantity\": 15\n}"
+                },
+                "url": "{{baseUrl}}/events"
+              }
+            }
+          ]
+        },
+        {
+          "name": "B-4 Fora de ordem",
+          "item": [
+            {
+              "name": "1 GET saldo antes",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": "{{baseUrl}}/stocks/{{accountId}}/{{sku}}"
+              }
+            },
+            {
+              "name": "2 ORDER_CANCELLED primeiro",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"eventId\": \"b4-can\",\n  \"type\": \"ORDER_CANCELLED\",\n  \"occurredAt\": \"2026-05-30T13:05:00Z\",\n  \"marketplace\": \"SHOPEE\",\n  \"accountId\": \"{{accountId}}\",\n  \"externalOrderId\": \"SHP-B4\",\n  \"sku\": \"{{sku}}\",\n  \"quantity\": 20\n}"
+                },
+                "url": "{{baseUrl}}/events"
+              }
+            },
+            {
+              "name": "3 GET PENDING",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": "{{baseUrl}}/events?status=PENDING"
+              }
+            },
+            {
+              "name": "4 ORDER_CREATED depois",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"eventId\": \"b4-ord\",\n  \"type\": \"ORDER_CREATED\",\n  \"occurredAt\": \"2026-05-30T13:00:00Z\",\n  \"marketplace\": \"SHOPEE\",\n  \"accountId\": \"{{accountId}}\",\n  \"externalOrderId\": \"SHP-B4\",\n  \"sku\": \"{{sku}}\",\n  \"quantity\": 20\n}"
+                },
+                "url": "{{baseUrl}}/events"
+              }
+            }
+          ]
+        },
+        {
+          "name": "B-5 Estoque insuficiente",
+          "item": [
+            {
+              "name": "1 STOCK_ADJUSTED (5)",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"eventId\": \"b5-adj\",\n  \"type\": \"STOCK_ADJUSTED\",\n  \"occurredAt\": \"2026-05-30T14:00:00Z\",\n  \"accountId\": \"{{accountId}}\",\n  \"sku\": \"{{sku}}\",\n  \"available\": 5,\n  \"reason\": \"setup\"\n}"
+                },
+                "url": "{{baseUrl}}/events"
+              }
+            },
+            {
+              "name": "2 ORDER_CREATED (50)",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"eventId\": \"b5-ord-insuf\",\n  \"type\": \"ORDER_CREATED\",\n  \"occurredAt\": \"2026-05-30T14:05:00Z\",\n  \"marketplace\": \"MERCADO_LIVRE\",\n  \"accountId\": \"{{accountId}}\",\n  \"externalOrderId\": \"ML-B5\",\n  \"sku\": \"{{sku}}\",\n  \"quantity\": 50\n}"
+                },
+                "url": "{{baseUrl}}/events"
+              }
+            },
+            {
+              "name": "3 GET inconsistencies",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": "{{baseUrl}}/inconsistencies"
+              }
+            }
+          ]
+        },
+        {
+          "name": "B-6 STOCK_SYNC_SENT",
+          "item": [
+            {
+              "name": "1 STOCK_ADJUSTED (80)",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"eventId\": \"b6-adj\",\n  \"type\": \"STOCK_ADJUSTED\",\n  \"occurredAt\": \"2026-05-30T15:00:00Z\",\n  \"accountId\": \"{{accountId}}\",\n  \"sku\": \"{{sku}}\",\n  \"available\": 80,\n  \"reason\": \"setup\"\n}"
+                },
+                "url": "{{baseUrl}}/events"
+              }
+            },
+            {
+              "name": "2 STOCK_SYNC_SENT",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"eventId\": \"b6-sync\",\n  \"type\": \"STOCK_SYNC_SENT\",\n  \"occurredAt\": \"2026-05-30T15:01:00Z\",\n  \"marketplace\": \"MERCADO_LIVRE\",\n  \"accountId\": \"{{accountId}}\",\n  \"sku\": \"{{sku}}\",\n  \"quantitySent\": 75\n}"
+                },
+                "url": "{{baseUrl}}/events"
+              }
+            },
+            {
+              "name": "3 GET saldo",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": "{{baseUrl}}/stocks/{{accountId}}/{{sku}}"
+              }
+            }
+          ]
+        },
+        {
+          "name": "B-7 Marketplace restore",
+          "item": [
+            {
+              "name": "1 ORDER_CREATED",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"eventId\": \"b7-ord\",\n  \"type\": \"ORDER_CREATED\",\n  \"occurredAt\": \"2026-05-30T16:00:00Z\",\n  \"marketplace\": \"SHOPEE\",\n  \"accountId\": \"{{accountId}}\",\n  \"externalOrderId\": \"SHP-B7\",\n  \"sku\": \"{{sku}}\",\n  \"quantity\": 25\n}"
+                },
+                "url": "{{baseUrl}}/events"
+              }
+            },
+            {
+              "name": "2 MARKETPLACE_STOCK_RESTORED",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"eventId\": \"b7-mkt-rest\",\n  \"type\": \"MARKETPLACE_STOCK_RESTORED\",\n  \"occurredAt\": \"2026-05-30T16:05:00Z\",\n  \"marketplace\": \"SHOPEE\",\n  \"accountId\": \"{{accountId}}\",\n  \"externalOrderId\": \"SHP-B7\",\n  \"sku\": \"{{sku}}\",\n  \"quantity\": 25\n}"
+                },
+                "url": "{{baseUrl}}/events"
+              }
+            },
+            {
+              "name": "3 ORDER_CANCELLED",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"eventId\": \"b7-sys-can\",\n  \"type\": \"ORDER_CANCELLED\",\n  \"occurredAt\": \"2026-05-30T16:06:00Z\",\n  \"marketplace\": \"SHOPEE\",\n  \"accountId\": \"{{accountId}}\",\n  \"externalOrderId\": \"SHP-B7\",\n  \"sku\": \"{{sku}}\",\n  \"quantity\": 25\n}"
+                },
+                "url": "{{baseUrl}}/events"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "C - Seguranca",
+      "item": [
+        {
+          "name": "C-1 Sem API Key (401)",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/stocks/{{accountId}}/{{sku}}"
+          }
+        },
+        {
+          "name": "C-2 API Key invalida (403)",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "header": [{ "key": "X-API-Key", "value": "chave-invalida" }],
+            "url": "{{baseUrl}}/stocks/{{accountId}}/{{sku}}"
+          }
+        },
+        {
+          "name": "C-3 Health publico (200)",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/actuator/health"
+          }
+        }
+      ]
+    },
+    {
+      "name": "D - Consultas",
+      "item": [
+        {
+          "name": "GET saldo",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/stocks/{{accountId}}/{{sku}}"
+          }
+        },
+        {
+          "name": "GET historico",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/stocks/{{accountId}}/{{sku}}/history"
+          }
+        },
+        {
+          "name": "GET events PENDING",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/events?status=PENDING"
+          }
+        },
+        {
+          "name": "GET inconsistencies",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/inconsistencies"
+          }
+        }
+      ]
+    }
+  ]
+}
